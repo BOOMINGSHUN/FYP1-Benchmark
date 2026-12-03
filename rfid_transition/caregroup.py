@@ -12,7 +12,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from .data import floor_features, load_caregroup
+from .data import Caregroup, floor_features, load_caregroup
 from .evaluate import (event_metrics, event_selection, match_events, reference_intervals,
                        time_exposure, zone_metrics)
 from .temporal import Policy, estimated_rate, replay
@@ -123,28 +123,54 @@ def session_bootstrap(rows, seed):
     return pd.DataFrame(records)
 
 
-def run_caregroup(path, out, params, seed, quick=False, jobs=2):
-    start = time.perf_counter()
-    dataset = load_caregroup(path, params["max_snapshot_gap_s"])
-    meta, raw = dataset.meta, dataset.rssi
-    refs, excluded = reference_intervals(meta, params["max_reference_interval_s"])
-    snapshot, window, aggregate, quality, strength = floor_features(
-        raw, dataset.tag_rooms, meta.segment, params["window_snapshots"])
-    rows = meta.group.to_numpy()
-    labels = meta.zone.to_numpy()
+@dataclass
+class CaregroupFeatures:
+    dataset: Caregroup
+    refs: pd.DataFrame
+    excluded: pd.DataFrame
+    snapshot: np.ndarray
+    window: np.ndarray
+    aggregate: np.ndarray
+    quality: np.ndarray
+    strength: np.ndarray
+
+
+@dataclass
+class TrainedFold:
+    group: str
+    training_groups: list[str]
+    holdout: np.ndarray
+    meta: pd.DataFrame
+    refs: pd.DataFrame
+    prior: float
+    scale: float
+    model: RandomForestClassifier
+    lr: object
+    rf_window: RandomForestClassifier
+    lda: LinearDiscriminantAnalysis
+    calibrator: LogisticRegression
+    policies: dict[str, Policy]
+    diagnostics: dict
+
+
+def prepare_caregroup(dataset, params):
+    refs, excluded = reference_intervals(dataset.meta, params["max_reference_interval_s"])
+    return CaregroupFeatures(dataset, refs, excluded, *floor_features(
+        dataset.rssi, dataset.tag_rooms, dataset.meta.segment, params["window_snapshots"]))
+
+
+def fit_caregroup_folds(features, params, seed, quick=False, jobs=2):
+    """Fit each outer fold using only its training participants."""
+    meta, refs = features.dataset.meta, features.refs
+    snapshot, window, aggregate, quality = (
+        features.snapshot, features.window, features.aggregate, features.quality)
+    rows, labels = meta.group.to_numpy(), meta.zone.to_numpy()
     groups = sorted(meta.group.unique())
     if len(groups) < 4:
         raise ValueError("Nested participant calibration needs at least four independent participants")
     eligibility = (labels >= 0) & (quality > 0)
     by_group = {g: rows == g for g in groups}
     inner_cache = {}
-    metadata, predictions, events, fold_metrics, sensitivity = [], [], [], [], []
-    oof, split_rows, curve = [], [], []
-    scenarios = [("original", None, 0)]
-    if not quick:
-        scenarios.extend((f"dropout_{p:g}", "dropout", p) for p in params["robustness_drop"])
-        scenarios.extend((f"noise_{p:g}_db", "noise", p) for p in params["robustness_db"])
-        scenarios.append(("burst_5_snapshots", "burst", .15))
 
     def inner_predictions(excluded_groups):
         key = tuple(sorted(excluded_groups))
@@ -160,12 +186,11 @@ def run_caregroup(path, out, params, seed, quick=False, jobs=2):
             inner_cache[key] = values
         return inner_cache[key]
 
-    for fold_no, group in enumerate(groups[:1] if quick else groups, start=1):
+    for group in groups[:1] if quick else groups:
         holdout = by_group[group]
         train = ~holdout
         fit = train & eligibility
         training_groups = [g for g in groups if g != group]
-        split_rows.append({"fold": group, "test": group, "train": "|".join(training_groups)})
         test_meta = meta.loc[holdout].reset_index(drop=True)
         test_refs = refs.loc[refs.group == group]
         prior, scale = prior_scale(meta, quality, train)
@@ -201,13 +226,6 @@ def run_caregroup(path, out, params, seed, quick=False, jobs=2):
         majority, majority_grid = pick_policy(
             inner_raw, "majority", params, quick,
             [Policy("majority", threshold=.51, confirms=n, stale=params["stale_s"]) for n in (3, 5, 9)])
-        metadata.append({"fold": group, "prior_b": prior, "quality_scale": scale,
-                         "inner_groups": nested_rows, "fixed_search": fixed_grid,
-                         "adaptive_search": adaptive_grid, "majority_search": majority_grid,
-                         "hmm_rate_hz": estimated_rate(meta.loc[train])})
-        for kind, diagnostics in (("fixed", fixed_grid), ("adaptive", adaptive_grid)):
-            curve.extend({"fold": group, "method": kind, **row["policy"],
-                          **{k: v for k, v in row.items() if k != "policy"}} for row in diagnostics)
         method_policies = {
             "strongest": Policy("plain", threshold=.51),
             "strongest_fixed3": Policy("plain", threshold=.51, confirms=3),
@@ -227,6 +245,42 @@ def run_caregroup(path, out, params, seed, quick=False, jobs=2):
             "rf_adaptive_without_fast": replace(adaptive, fast=False),
             "rf_adaptive_with_fast": replace(adaptive, fast=True),
         }
+        yield TrainedFold(
+            group, training_groups, holdout, test_meta, test_refs, prior, scale,
+            model, lr, rf_window, lda, calibrator, method_policies,
+            {"fold": group, "prior_b": prior, "quality_scale": scale,
+             "inner_groups": nested_rows, "fixed_search": fixed_grid,
+             "adaptive_search": adaptive_grid, "majority_search": majority_grid,
+             "hmm_rate_hz": method_policies["hmm_continuous"].rate},
+        )
+
+
+def score_caregroup_folds(features, trained_folds, out, params, seed, quick=False):
+    """Replay fixed held-out folds, apply perturbations and persist matched events."""
+    start = time.perf_counter()
+    dataset = features.dataset
+    raw, refs, excluded = dataset.rssi, features.refs, features.excluded
+    snapshot, window, aggregate, quality, strength = (
+        features.snapshot, features.window, features.aggregate, features.quality, features.strength)
+    metadata, predictions, events, fold_metrics, sensitivity = [], [], [], [], []
+    oof, split_rows, curve = [], [], []
+    scenarios = [("original", None, 0)]
+    if not quick:
+        scenarios.extend((f"dropout_{p:g}", "dropout", p) for p in params["robustness_drop"])
+        scenarios.extend((f"noise_{p:g}_db", "noise", p) for p in params["robustness_db"])
+        scenarios.append(("burst_5_snapshots", "burst", .15))
+
+    for fold_no, fitted in enumerate(trained_folds, start=1):
+        group, holdout, test_meta, test_refs = fitted.group, fitted.holdout, fitted.meta, fitted.refs
+        prior, scale = fitted.prior, fitted.scale
+        model, lr, rf_window, lda = fitted.model, fitted.lr, fitted.rf_window, fitted.lda
+        calibrator, method_policies = fitted.calibrator, fitted.policies
+        split_rows.append({"fold": group, "test": group, "train": "|".join(fitted.training_groups)})
+        metadata.append(fitted.diagnostics)
+        for kind in ("fixed", "adaptive"):
+            curve.extend({"fold": group, "method": kind, **row["policy"],
+                          **{k: v for k, v in row.items() if k != "policy"}}
+                         for row in fitted.diagnostics[f"{kind}_search"])
         for sc_idx, (scenario, kind, level) in enumerate(scenarios):
             test_snap, test_win, test_aux = snapshot[holdout], window[holdout], aggregate[holdout]
             test_q, test_str = quality[holdout], strength[holdout]
@@ -311,3 +365,11 @@ def run_caregroup(path, out, params, seed, quick=False, jobs=2):
     refs.assign(width_s=refs.hi - refs.lo).to_csv(out / "audit/caregroup_intervals.csv", index=False)
     excluded.to_csv(out / "audit/caregroup_excluded_intervals.csv", index=False)
     return summary, original, matches, refs
+
+
+def run_caregroup(path, out, params, seed, quick=False, jobs=2):
+    """Compatibility entry point for the command-line benchmark."""
+    dataset = load_caregroup(path, params["max_snapshot_gap_s"])
+    features = prepare_caregroup(dataset, params)
+    fits = fit_caregroup_folds(features, params, seed, quick, jobs)
+    return score_caregroup_folds(features, fits, out, params, seed, quick)

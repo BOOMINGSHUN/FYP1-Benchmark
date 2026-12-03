@@ -103,7 +103,11 @@ def summarize(pred, columns, classes, gate=False):
 
 def run_passage(path, out, seed, quick, jobs):
     reads, _ = load_gate(path)
-    frame = passage_features(reads)
+    return benchmark_passage(passage_features(reads), out, seed, quick, jobs)
+
+
+def benchmark_passage(frame, out, seed, quick, jobs):
+    """Tune and score grouped recording classifiers on prepared read statistics."""
     x = frame.drop(columns=["recording", "tag", "label"])
     h = x[["delta_first", "delta_last", "delta_peak_time", "delta_count", "a0_count", "a1_count",
            "a0_std", "a1_std"]].to_numpy()
@@ -179,6 +183,11 @@ def run_passage(path, out, seed, quick, jobs):
 def run_static(path, out, params, seed, quick, jobs):
     frame = pd.read_csv(path)
     x, y = static_features(frame, params["x_boundary"])
+    return benchmark_static(frame, x, y, out, seed, quick, jobs)
+
+
+def benchmark_static(frame, x, y, out, seed, quick, jobs):
+    """Fit the static classifiers over held-out tags and shelf rows."""
     tag = frame.TagID.to_numpy()
     shelves = frame.true_y.to_numpy()
     unique_shelves = np.unique(shelves)
