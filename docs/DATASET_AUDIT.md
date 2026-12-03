@@ -1,6 +1,6 @@
 # Dataset audit
 
-The six project inputs were opened locally and hashed. The [manifest](../results/preliminary/audit/dataset_manifest.json) records filenames, exact bytes, SHA-256 hashes, schemas, metadata, grouping, exclusions and access terms. Upload commit IDs were unavailable. Archive contents were read directly.
+The six project inputs were opened locally and hashed. Each run’s `audit/dataset_manifest.json` records filenames, exact bytes, SHA-256 hashes, schemas, metadata, grouping, exclusions and access terms. Upload commit IDs were unavailable. Archive contents were read directly.
 
 | Input used | Measured inventory | Benchmark eligibility |
 |---|---|---|

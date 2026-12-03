@@ -70,4 +70,4 @@ RF-Behavior yielded 5,039,325 parsed wearable RFID reads but zero paired motion-
 
 The full CLI completed Caregroup, passage and Autoparts on Python 3.12.16. The output includes held-out predictions and event matches, calibration, interval sensitivity, ablation, clustering uncertainty and real replay figures. Nineteen tests passed, including the real joint-cohort test. The fixed and confidence-only policies are the main experimental comparison to retain for an independent wearable study. The next FYP1 milestone is a paired C2 motion and logging-clock audit with the supervisor to decide whether the recorded paths can support predeclared virtual boundaries. FYP2 can use an independent wearable cohort and record repeated independently timed crossings, subject to supervisor approval of the setup and collection protocol.
 
-[Aggregate metric tables](../results/preliminary/metrics/) · [Curves and confusion matrices](../results/preliminary/figures/) · [Research protocol](RESEARCH_PROTOCOL.md) · [Dataset audit](DATASET_AUDIT.md)
+[Result files and reproduction](../results/README.md) · [Research protocol](RESEARCH_PROTOCOL.md) · [Dataset audit](DATASET_AUDIT.md)

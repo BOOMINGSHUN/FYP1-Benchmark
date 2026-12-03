@@ -8,7 +8,7 @@ This Python benchmark replays RFID observations causally, estimates room state a
 - [Dataset audit and provenance](docs/DATASET_AUDIT.md)
 - [Research protocol](docs/RESEARCH_PROTOCOL.md) and [methodology](docs/METHODOLOGY.md)
 - [Supervisor update](docs/SUPERVISOR_UPDATE.md)
-- [Run results](results/preliminary/)
+- [Result files and reproduction](results/README.md)
 
 ## Windows PowerShell
 
