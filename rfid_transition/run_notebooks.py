@@ -30,7 +30,7 @@ def main(argv=None):
 
     run_id = new_id()
     out = repo / "results/runs" / run_id
-    env = {**os.environ, "FYP_DATA_ROOT": str(args.data_root.resolve()), "FYP_RUN_ID": run_id,
+    env = {**os.environ, "FYP_DATA_ROOT": str(args.data_root.resolve()), "FYP_RUN_ID": run_id, "FYP_NOTEBOOK_DRIVER_ID": run_id,
            "FYP_MODE": "quick" if args.quick else "full", "FYP_JOBS": str(args.jobs)}
     statuses = []
     started = time.perf_counter()

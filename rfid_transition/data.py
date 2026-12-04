@@ -1,7 +1,8 @@
 """Dataset-specific loading. Ground truth and identifiers stay out of features."""
 from dataclasses import dataclass
-from hashlib import file_digest
+from hashlib import file_digest, sha256 as hash_bytes
 from pathlib import Path
+from types import SimpleNamespace
 from zipfile import ZipFile
 import re
 
@@ -43,6 +44,21 @@ def locate(root, name):
         return direct
     matches = sorted(p for p in root.rglob("*") if p.is_file() and (
         normal(p.name) == target or normal(re.sub(r"^\d+-", "", p.name)) == target))
+    if not matches and name.endswith(".zip"):
+        aliases = {
+            "RFID-Datasets-caregroup.zip": ("RFID-Datasets-master", "RFID-Datasets", "RFID-Datasets-caregroup"),
+            "RFID_reading_dataset.zip": ("RFID_reading_dataset", "RFID_reading_dataset-main", "RFID_dataset"),
+            "Detego Tag Localization Dataset.zip": ("Detego Tag Localization Dataset", "tag_localization"),
+            "TransTM_Dataset.zip": ("TransTM_Dataset", "TransTM_Dataset-main"),
+            "RF-Behavior.zip": ("RF-Behavior", "rfid"),
+        }.get(name, ())
+        for alias in aliases:
+            paths = sorted(root.rglob(alias))
+            if name == "RF-Behavior.zip" and root.name == alias:
+                paths.insert(0, root)
+            matches = [p for p in paths if p.is_dir() and not p.is_symlink()]
+            if matches:
+                break
     if len(matches) != 1:
         raise FileNotFoundError(f"Expected exactly one {name} under {root}; found {len(matches)}")
     return matches[0]
@@ -59,7 +75,42 @@ def is_lfs_pointer(stream):
     return stream.readline(100).strip() == b"version https://git-lfs.github.com/spec/v1"
 
 
+class DirectoryArchive:
+    """Read an extracted dataset through the same interface as its ZIP."""
+    def __init__(self, root):
+        self.files = {p.relative_to(root).as_posix(): p for p in root.rglob("*")
+                      if p.is_file() and p.resolve().is_relative_to(root.resolve())}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def namelist(self):
+        return list(self.files)
+
+    def open(self, name):
+        return self.files[name].open("rb")
+
+    def read(self, name):
+        return self.files[name].read_bytes()
+
+    def getinfo(self, name):
+        return SimpleNamespace(file_size=self.files[name].stat().st_size)
+
+
+def open_collection(path):
+    return DirectoryArchive(path) if path.is_dir() else ZipFile(path)
+
+
 def sha256(path):
+    if path.is_dir():
+        digest = hash_bytes()
+        archive = DirectoryArchive(path)
+        for name, member_path in sorted(archive.files.items()):
+            digest.update(name.encode("utf-8") + b"\0" + sha256(member_path).encode("ascii"))
+        return digest.hexdigest()
     with path.open("rb") as stream:
         return file_digest(stream, "sha256").hexdigest()
 
@@ -80,7 +131,7 @@ class Caregroup:
 
 
 def load_caregroup(path, gap_s=3.0):
-    with ZipFile(path) as z:
+    with open_collection(path) as z:
         name = member(z, "RFID - Activity, Location and PID Labels.csv")
         frame = pd.read_csv(z.open(name))
         tags = z.read(member(z, "tags.txt")).decode().split()
@@ -145,7 +196,7 @@ def floor_features(raw, tag_rooms, segments, window=3):
 
 def load_gate(path):
     tables, markers = [], []
-    with ZipFile(path) as z:
+    with open_collection(path) as z:
         for name in sorted(n for n in z.namelist() if n.lower().endswith(".csv")):
             data = pd.read_csv(z.open(name), header=None)
             if data.shape[1] != len(GATE_COLS):

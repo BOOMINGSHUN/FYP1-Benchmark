@@ -1,0 +1,5 @@
+-r requirements.txt
+ipykernel==7.1.0
+ipython==9.19.1
+jupyter-client==8.10.0
+nbclient==0.10.2

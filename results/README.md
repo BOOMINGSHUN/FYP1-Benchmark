@@ -1,20 +1,14 @@
 # Benchmark result files
 
-See the [preliminary findings](../docs/FYP1_PRELIMINARY_FINDINGS.md) for the executed benchmark results and [the run guide](../README.md) for setup.
-
-Run the benchmark locally to regenerate the evidence. Set `FYP_DATA_ROOT` to the input directory or provide `--data-root`.
-
-```text
-python -m rfid_transition.run_notebooks --full --jobs 4
-```
-
-The command prints its timestamped run directory under `results/runs/`.
+Open the repository in VS Code and run notebooks 00–07. The sequence starts a run in `results/runs/<run_id>/` and notebook 07 saves `FYP1_evidence.zip` in that run. See the [VS Code workflow](../README.md) and [findings](../docs/FYP1_PRELIMINARY_FINDINGS.md).
 
 | Directory | Output |
 |---|---|
-| `audit/` | Dataset manifest, reference interval inventory and Detego descriptive summaries |
-| `metrics/` | Task statuses, pooled and fold metrics, tolerance and uncertainty summaries |
-| `predictions/` | Held-out probabilities and predictions, alerts and event matches |
-| `figures/` | Confusion matrices, calibration, sensitivity and a real replay timeline |
-| `logs/` | Configuration, source hashes, environment, split records, selections and notebook execution status |
-| `executed/` | Executed notebook copies from the automated runner |
+| `audit/` | Input fingerprints, eligibility, reference intervals and read statistics |
+| `metrics/` | Pooled and per-fold metrics, tolerance, uncertainty and operating points |
+| `predictions/` | Held-out observations, predictions, alerts and matched events |
+| `figures/` | Confusion matrices, calibration, robustness and an actual alert timeline |
+| `logs/` | Run configuration, dependencies, splits, test output and stage checkpoints |
+| `executed/` | Captured output copies when using the optional maintainer runner |
+
+The dataset contents remain in the configured data folder. Generated results can include recording and participant keys, so review them before sharing.

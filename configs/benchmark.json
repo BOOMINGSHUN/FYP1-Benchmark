@@ -6,6 +6,8 @@
     "sensitivity_late_s": [0, 2, 5, 10],
     "stale_s": 5.0,
     "recall_target": 0.55,
+    "operating_recall_targets": [0.45, 0.65],
+    "operating_false_per_hour": [15, 30],
     "window_snapshots": 3,
     "filter_flip_rates_hz": [0.025, 0.12],
     "filter_thresholds": [0.55, 0.72],

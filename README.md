@@ -1,70 +1,28 @@
 # FYP1 RFID Zone Transition Benchmark
 
-**T91J315 · RFID Zone Transition Detection Using Machine Learning and Temporal Inference**
+## Run the notebooks in VS Code
 
-The Jupyter notebooks audit six RFID inputs, fit grouped machine-learning models, replay causal room alerts and report the evidence supported by each dataset. The previous Python CLI remains available.
+1. Open the [research branch](https://github.com/BOOMINGSHUN/FYP1-Benchmark/tree/research/fyp1-multi-dataset-benchmark) on GitHub and choose **Code → Download ZIP**. Extract the ZIP into a writable folder.
+2. In VS Code choose **File → Open Folder** and select the extracted folder containing this README. Open [Notebook 00](notebooks/00_environment_and_dataset_audit.ipynb).
+3. Choose **Select Kernel → Python Environments → Python 3.14.7**. Use **Run All**. Notebook 00 installs the required wheels into the selected kernel when needed. If it asks for a restart, choose **Restart Kernel** in VS Code and use **Run All** again.
+4. Notebook 00 defaults to `C:\FYP\Datasets` and full mode. Edit its configuration cell if your data are elsewhere or if you want `RUN_MODE = "quick"`. Keep the original archives compressed or use the supported extracted layouts. Full mode produces the research evidence. Quick mode checks the first held-out group only.
+5. Open and run notebooks 01 through 07 in order. Each reads the latest saved audit run or the explicit `RUN_ID` you set in its configuration cell. You can restart between notebooks. If you edit the method or replace a data file, start a fresh run in 00. If you rerun one stage, rerun its downstream stages.
 
-- [Notebook sequence](#notebook-sequence)
-- [Research protocol and methodology](docs/RESEARCH_PROTOCOL.md) · [Methodology details](docs/METHODOLOGY.md)
-- [Dataset inventory and expected filenames](docs/DATASET_AUDIT.md)
-- [Preliminary findings](docs/FYP1_PRELIMINARY_FINDINGS.md) · [Supervisor update](docs/SUPERVISOR_UPDATE.md)
-- [Generated result files](results/README.md)
-
-## Windows PowerShell
-
-For a new checkout, clone the research branch. For an existing checkout of that branch, open PowerShell in it and run `git pull --ff-only`.
-
-```powershell
-git clone -b research/fyp1-multi-dataset-benchmark https://github.com/BOOMINGSHUN/FYP1-Benchmark.git
-cd FYP1-Benchmark
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-$env:FYP_DATA_ROOT = 'D:\FYP\Datasets'
-$env:FYP_MODE = 'quick'
-$env:FYP_JOBS = '2'
-.\.venv\Scripts\python.exe -m jupyterlab
-```
-
-Set the data path to the directory containing your copies of the six inputs listed in the [dataset audit](docs/DATASET_AUDIT.md). Raw archives can stay compressed. Original filenames and numeric project prefixes are both accepted. A first Caregroup run can use just `RFID-Datasets-caregroup.zip`. Every unavailable dataset gets a status and reason.
-
-In JupyterLab, open `notebooks/00_environment_and_dataset_audit.ipynb` and choose **Kernel → Restart Kernel and Run All Cells**. Repeat for 01 through 07 in order. Use the kernel from the Python environment that launched JupyterLab. Notebook 00 creates a new run and prints its path. Later notebooks load that run’s verified files from disk, so you can restart each kernel independently. Use one interactive run at a time, or scope an explicit `FYP_RUN_ID` to the session. If you restart from 00, rerun the other notebooks against the new run.
-
-For full evaluation, close JupyterLab, set `$env:FYP_MODE = 'full'`, restart JupyterLab from the same PowerShell window, and start at 00. Quick mode uses reduced model sizes and only the first outer fold for each split design. Use full results for reporting.
-
-### Automated fresh-kernel runs
-
-Run these commands from the checkout root. The runner executes every notebook in order with its own kernel, saves the executed `.ipynb` copies and records expected data blockers separately from execution errors.
-
-```powershell
-.\.venv\Scripts\python.exe -m rfid_transition.run_notebooks --data-root "$env:FYP_DATA_ROOT" --quick
-.\.venv\Scripts\python.exe -m rfid_transition.run_notebooks --data-root "$env:FYP_DATA_ROOT" --full --jobs 4
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-### Linux or macOS
-
-```sh
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-export FYP_DATA_ROOT=/path/to/datasets
-FYP_MODE=quick .venv/bin/python -m jupyterlab
-# Alternatively, run each notebook in a fresh kernel automatically.
-.venv/bin/python -m rfid_transition.run_notebooks --full --jobs 4
-```
+The VS Code Python and Jupyter extensions and a working selected kernel are prerequisites. Package-index access is needed for initial installation. The pinned scientific stack was executed on Linux CPython 3.14.7 and resolved to wheels for standard Windows x64 CPython 3.14.7. Notebook 00 checks the actual desktop kernel and displays package installation errors. The pinned pandas wheel failed to resolve for Windows ARM64. See the [compatibility and execution record](docs/FYP1_VSCODE_VALIDATION.md).
 
 ## Notebook sequence
 
-| Notebook | Purpose |
+| Notebook | What it does |
 |---|---|
-| [00 · Environment and audit](notebooks/00_environment_and_dataset_audit.ipynb) | Check package versions, hash inputs and inspect real archives |
-| [01 · Preprocessing and features](notebooks/01_preprocessing_and_features.ipynb) | Build causal floor-tag features and check grouped splits |
-| [02 · Caregroup](notebooks/02_caregroup_benchmark.ipynb) | Fit grouped models and calibration, replay alerts and score interval matches |
-| [03 · RFID Reading](notebooks/03_rfid_reading_benchmark.ipynb) | Verify the label map and score offline passage classification |
-| [04 · RF-Behavior](notebooks/04_rf_behavior_alignment_and_benchmark.ipynb) | Inspect RFID–mocap pairing and clock eligibility |
-| [05 · Supplementary datasets](notebooks/05_supplementary_datasets.ipynb) | Fit the Autoparts static benchmark and report Detego and TransTM status |
-| [06 · Temporal inference and ablation](notebooks/06_temporal_inference_and_ablation.ipynb) | Reproduce saved held-out alerts and compare weighting and robustness |
-| [07 · Conclusions](notebooks/07_results_and_research_conclusions.ipynb) | Read verified metrics, compare with the pilot and show the real replay timeline |
+| [00 · Environment and audit](notebooks/00_environment_and_dataset_audit.ipynb) | Check the kernel, install missing requirements, configure the experiment, and audit real inputs |
+| [01 · Preprocessing and features](notebooks/01_preprocessing_and_features.ipynb) | Check labels and missing reads, build causal features, and check grouped splits |
+| [02 · Caregroup benchmark](notebooks/02_caregroup_benchmark.ipynb) | Fit held-out participant models and calibration, replay alerts and score intervals |
+| [03 · RFID Reading benchmark](notebooks/03_rfid_reading_benchmark.ipynb) | Build recording and tag features and evaluate offline passage classification |
+| [04 · RF-Behavior reference checks](notebooks/04_rf_behavior_alignment_and_benchmark.ipynb) | Audit both motion-capture archives and inspect paired trial timing and marker coverage |
+| [05 · Supplementary datasets](notebooks/05_supplementary_datasets.ipynb) | Evaluate static shelf classification and audit Detego and TransTM |
+| [06 · Temporal inference and ablation](notebooks/06_temporal_inference_and_ablation.ipynb) | Show the exact filtering code, reproduce held-out alerts and compare operating points |
+| [07 · Conclusions and export](notebooks/07_results_and_research_conclusions.ipynb) | Summarise results by task, run tests, and create the local evidence ZIP |
 
-Open `metrics/benchmark_summary.csv` and `logs/notebook_execution.json` in the printed run folder. The automated runner saves full executed notebook copies in `executed/`. If you change code or an input, start a new run at 00 so hashes and results stay aligned. If the runner times out, use `--notebook-timeout` with a larger value. Windows launch instructions use the pinned environment. The automated runs were verified with Python 3.12 on Linux.
+The run path appears in 00 and 07. Open `metrics/benchmark_summary.csv` and `figures/caregroup_timeline.png` there. Save your notebooks in VS Code to preserve their displayed outputs. The local evidence ZIP contains run outputs and the notebook files as saved on disk.
 
-The earlier CLI still supports `python -m rfid_transition.cli audit` and `python -m rfid_transition.cli benchmark --dataset all --seed 42`.
+[Dataset audit](docs/DATASET_AUDIT.md) · [Research protocol](docs/RESEARCH_PROTOCOL.md) · [Methodology](docs/METHODOLOGY.md) · [Findings](docs/FYP1_PRELIMINARY_FINDINGS.md) · [Supervisor summary](docs/SUPERVISOR_UPDATE.md) · [Result file layout](results/README.md)
