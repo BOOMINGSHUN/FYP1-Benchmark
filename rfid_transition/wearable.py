@@ -148,7 +148,6 @@ def audit_wearable(path, root):
                     antennas.update([",".join(sorted(local_antennas)) or "none"])
                     tags_seen.update([len(local_tags)])
         motion = audit_mocap(root, outer, names)
-    pairs = motion["name_matched_C2_pairs"]
     candidate = [trial_name(name) for name in names if trial_name(name)["activity"].startswith("A")]
     return {"file": "nested RFID recordings; rfid.csv", "columns": COLS,
             "recordings": len(names), "folders": dict(folders),
@@ -205,7 +204,7 @@ def audit_mocap(root, rfid_archive, rfid_names):
                 return
             sources[key] = (source, member, fingerprint)
 
-        def inspect(collection, collection_name):
+        def inspect(collection):
             member_names = [n for n in collection.namelist()
                             if NAME.fullmatch(Path(n).name) and trial_name(n)["modality"] == "mocap"]
             for n in member_names:
@@ -213,14 +212,14 @@ def audit_mocap(root, rfid_archive, rfid_names):
                 add(n, collection, n, (getattr(info, "CRC", None), info.file_size))
             return len(member_names)
 
-        inspect(rfid_archive, "RF-Behavior")
+        inspect(rfid_archive)
         for path in sorted(Path(root).rglob("*.zip")):
             if re.fullmatch(r"(?:\d+-)?mocap.*\.zip", path.name, re.I):
                 row = {"input": path.relative_to(root).as_posix(), "size_bytes": path.stat().st_size,
                        "sha256": sha256(path)}
                 try:
                     collection = stack.enter_context(ZipFile(path))
-                    row.update(status="available", nested_recordings=inspect(collection, path.name))
+                    row.update(status="available", nested_recordings=inspect(collection))
                 except (BadZipFile, OSError) as exc:
                     row.update(status="blocked", reason=f"{type(exc).__name__}: {exc}")
                 input_records.append(row)

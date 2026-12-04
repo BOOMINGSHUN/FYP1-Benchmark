@@ -75,7 +75,7 @@ def notebook_fingerprints(repo):
 
 
 class NotebookRun:
-    def __init__(self, repo, run_id=None, start=False, settings=None):
+    def __init__(self, repo, run_id=None, start=False, settings=None, review=False):
         repo = Path(repo).resolve()
         self.repo = repo
         self.base = repo / "results/runs"
@@ -94,21 +94,27 @@ class NotebookRun:
         self.out = self.base / self.id
         self.info = self.out / "logs/run.json"
         self._checked = {}
+        self.review = review
+        if start and review:
+            raise ValueError("A review needs a completed run.")
         if start:
             self._start(settings)
         else:
             self.meta = load_json(self.info)
             if self.meta["run_id"] != self.id:
                 raise ValueError("Run metadata identity mismatch")
-            if (self.meta["source_sha256"] != source_fingerprint()
-                    or self.meta["notebook_source_sha256"] != notebook_fingerprints(repo)):
-                raise ValueError("Source changed since the audit. Start a fresh run at notebook 00.")
-            current = installed_versions()
-            required = ("numpy", "pandas", "scipy", "scikit-learn", "matplotlib",
-                        "joblib", "threadpoolctl", "nbformat")
-            if (self.meta["python"] != platform.python_version()
-                    or any(current[k] != self.meta["packages"][k] for k in required)):
-                raise ValueError("Kernel or package versions differ from the audited run. Select the original kernel or start at 00.")
+            self.same_model_source = self.meta["source_sha256"] == source_fingerprint()
+            same_notebooks = self.meta["notebook_source_sha256"] == notebook_fingerprints(repo)
+            self.review = review is True or (review is None and not (self.same_model_source and same_notebooks))
+            if not self.review:
+                if not (self.same_model_source and same_notebooks):
+                    raise ValueError("Source changed since the audit. Start a fresh run at notebook 00.")
+                current = installed_versions()
+                checked_packages = ("numpy", "pandas", "scipy", "scikit-learn", "matplotlib",
+                                    "joblib", "threadpoolctl", "nbformat")
+                if (self.meta["python"] != platform.python_version()
+                        or any(current[k] != self.meta["packages"][k] for k in checked_packages)):
+                    raise ValueError("Kernel or package versions differ. Use the audited kernel or start at 00.")
         self.config = self.meta["config"]
         self.seed = self.meta["seed"]
         self.jobs = self.meta["jobs"]
@@ -147,6 +153,8 @@ class NotebookRun:
         return self.out / "logs" / f"notebook_{stage:02}.json"
 
     def finish(self, stage, paths=(), *, status="completed", reason=None, depends=(), **details):
+        if self.review:
+            raise ValueError("Historical review cannot write run checkpoints.")
         artifacts = {Path(path).as_posix(): sha256(self.out / path) for path in paths}
         upstream = {str(dep): self.require(dep)[1] for dep in depends}
         if status not in {"completed", "blocked", "partial", "not_applicable"}:
@@ -174,7 +182,10 @@ class NotebookRun:
             if self.require(int(dep))[1] != digest:
                 raise ValueError(f"Upstream results changed. Rerun {STAGES[stage]}.")
         for name, digest in data["files_sha256"].items():
-            if sha256(self.out / name) != digest:
+            artifact = (self.out / name).resolve()
+            if not artifact.is_relative_to(self.out.resolve()):
+                raise ValueError(f"Artifact path leaves run: {name}")
+            if sha256(artifact) != digest:
                 raise ValueError(f"Artifact changed: {name}. Rerun {STAGES[stage]}.")
         checked = (data, sha256(path))
         self._checked[stage] = checked

@@ -6,3 +6,4 @@ data/
 results/runs/
 *.zip
 .ipynb_checkpoints/
+results/presentation/

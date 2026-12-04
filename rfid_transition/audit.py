@@ -1,6 +1,8 @@
 """Reproducible inventory and descriptive analyses for all supplied datasets."""
 from pathlib import Path
 from zipfile import BadZipFile
+import csv
+import io
 import json
 
 import numpy as np
@@ -99,14 +101,30 @@ def inventory(root, output, config):
             elif name == "transtm":
                 with open_collection(path) as archive:
                     csvs = [n for n in archive.namelist() if n.lower().endswith(".csv")]
-                    pointers = []
+                    pointer_count, raw_count = 0, 0
+                    sampled = []
                     for entry in csvs:
                         with archive.open(entry) as stream:
                             if is_lfs_pointer(stream):
-                                pointers.append(entry)
-                record.update(file="class folders/*.csv", csv_files=len(csvs), lfs_pointers=len(pointers),
-                              status="blocked" if len(pointers) == len(csvs) else "partial",
-                              exclusions="Activity labels only; pointer text cannot serve as sensor data")
+                                pointer_count += 1
+                                continue
+                        raw_count += 1
+                        if len(sampled) < 5:
+                            with archive.open(entry) as stream:
+                                rows = csv.reader(io.TextIOWrapper(stream, encoding="utf-8-sig",
+                                                                  errors="replace"))
+                                first = next(rows, [])
+                                sampled.append({"path": entry, "field_count": len(first),
+                                                "possible_header": first if any(
+                                                    x.lower().strip() in {"timestamp", "time", "rssi",
+                                                                        "epc", "phase", "antenna"}
+                                                    for x in first) else None})
+                record.update(file="class folders/*.csv", csv_files=len(csvs),
+                              lfs_pointers=pointer_count, raw_csv_files=raw_count, raw_sample=sampled,
+                              status="partial" if raw_count else "blocked",
+                              exclusions=("Raw files found. The provided activity groups do not establish "
+                                          "time-resolved zone or crossing truth." if raw_count else
+                                          "No raw readings. Replace the pointer files with the actual CSVs."))
         except (OSError, ValueError, KeyError, BadZipFile) as exc:
             record.update(status="blocked", transition_task="blocked", reason=str(exc))
         all_records.append(record)

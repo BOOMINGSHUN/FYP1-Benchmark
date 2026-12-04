@@ -46,3 +46,7 @@ Each shelf tag has 100 observations at a unique fixed location. X coordinates sp
 Detego measures a moving reader observing fixed tags. The data include elapsed milliseconds per experiment, repeated tag reads, three physical layouts and fixed reference coordinates. There are 164 identical read-field rows, preserved as potentially repeated reads. The setup summary found 244 unseen tag slots across the 10 asymmetric walking experiments, compared with 15 across nine symmetric 2D walking experiments. Those are nominal minus observed tags, and configuration differences may explain part of the gap. The authors allow research use with citation. (Hasler et al., 2019.) [Detego data](https://github.com/detegods/tag_localization)
 
 The TransTM README describes nine human activity classes. Its supplied CSV files are all pointers, so the audit used no sensor rows. The available official repository and project upload do not establish zone references or usable data access for this benchmark. [TransTM repository](https://github.com/FreyaYi/TransTM_Dataset)
+
+## Causal warehouse extension
+
+The warehouse reader recordings also support a causal prefix task. All three non-crossing codes remain in its scoring cohort. The per-recording classification and latency scope, the coverage rule and the relationship to the older offline results are documented in the [refinement record](REFINEMENT_RECORD.md).

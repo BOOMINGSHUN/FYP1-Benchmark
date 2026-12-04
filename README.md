@@ -17,7 +17,7 @@ The VS Code Python and Jupyter extensions and a working selected kernel are prer
 | [00 · Environment and audit](notebooks/00_environment_and_dataset_audit.ipynb) | Check the kernel, install missing requirements, configure the experiment, and audit real inputs |
 | [01 · Preprocessing and features](notebooks/01_preprocessing_and_features.ipynb) | Check labels and missing reads, build causal features, and check grouped splits |
 | [02 · Caregroup benchmark](notebooks/02_caregroup_benchmark.ipynb) | Fit held-out participant models and calibration, replay alerts and score intervals |
-| [03 · RFID Reading benchmark](notebooks/03_rfid_reading_benchmark.ipynb) | Build recording and tag features and evaluate offline passage classification |
+| [03 · RFID Reading benchmark](notebooks/03_rfid_reading_benchmark.ipynb) | Evaluate both offline passage classification and causal recording prefixes |
 | [04 · RF-Behavior reference checks](notebooks/04_rf_behavior_alignment_and_benchmark.ipynb) | Audit both motion-capture archives and inspect paired trial timing and marker coverage |
 | [05 · Supplementary datasets](notebooks/05_supplementary_datasets.ipynb) | Evaluate static shelf classification and audit Detego and TransTM |
 | [06 · Temporal inference and ablation](notebooks/06_temporal_inference_and_ablation.ipynb) | Show the exact filtering code, reproduce held-out alerts and compare operating points |
@@ -25,4 +25,4 @@ The VS Code Python and Jupyter extensions and a working selected kernel are prer
 
 The run path appears in 00 and 07. Open `metrics/benchmark_summary.csv` and `figures/caregroup_timeline.png` there. Save your notebooks in VS Code to preserve their displayed outputs. The local evidence ZIP contains run outputs and the notebook files as saved on disk.
 
-[Dataset audit](docs/DATASET_AUDIT.md) · [Research protocol](docs/RESEARCH_PROTOCOL.md) · [Methodology](docs/METHODOLOGY.md) · [Findings](docs/FYP1_PRELIMINARY_FINDINGS.md) · [Supervisor summary](docs/SUPERVISOR_UPDATE.md) · [Result file layout](results/README.md)
+[Refinement and new results](docs/REFINEMENT_RECORD.md) · [Dataset audit](docs/DATASET_AUDIT.md) · [Research protocol](docs/RESEARCH_PROTOCOL.md) · [Methodology](docs/METHODOLOGY.md) · [Findings](docs/FYP1_PRELIMINARY_FINDINGS.md) · [Supervisor summary](docs/SUPERVISOR_UPDATE.md) · [Result file layout](results/README.md)

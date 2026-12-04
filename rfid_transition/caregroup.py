@@ -173,6 +173,7 @@ class TrainedFold:
     model: RandomForestClassifier
     lr: object
     rf_window: RandomForestClassifier
+    rf_rssi_only: RandomForestClassifier
     lda: LinearDiscriminantAnalysis
     calibrator: LogisticRegression
     policies: dict[str, Policy]
@@ -222,6 +223,8 @@ def fit_caregroup_folds(features, params, seed, quick=False, jobs=2):
         prior, scale = prior_scale(meta, quality, train)
         model = forest(seed, 16 if quick else 100, jobs).fit(snapshot[fit], labels[fit])
         lr = logistic().fit(snapshot[fit], labels[fit])
+        rssi_only = forest(seed, 16 if quick else 100, jobs).fit(
+            features.dataset.rssi[fit], labels[fit])
         rf_window = forest(seed, 16 if quick else 100, jobs).fit(window[fit], labels[fit])
         lda = LinearDiscriminantAnalysis(solver="lsqr", shrinkage="auto").fit(
             aggregate[fit], labels[fit])
@@ -266,6 +269,7 @@ def fit_caregroup_folds(features, params, seed, quick=False, jobs=2):
             "strongest_fixed3": Policy("plain", threshold=.51, confirms=3),
             "logistic": Policy("plain", threshold=.500001),
             "rf_raw": Policy("plain", threshold=.500001),
+            "rf_rssi_only": Policy("plain", threshold=.500001),
             "rf_calibrated": Policy("plain", threshold=.500001),
             "rf_window3": Policy("plain", threshold=.500001),
             "rf_majority": majority,
@@ -294,7 +298,7 @@ def fit_caregroup_folds(features, params, seed, quick=False, jobs=2):
                     method_policies[name] = Policy(**row["policy"])
         yield TrainedFold(
             group, training_groups, holdout, test_meta, test_refs, prior, scale,
-            model, lr, rf_window, lda, calibrator, method_policies,
+            model, lr, rf_window, rssi_only, lda, calibrator, method_policies,
             {"fold": group, "prior_b": prior, "quality_scale": scale,
              "inner_groups": nested_rows, **{f"{k}_search": value[1] for k, value in tuned.items()},
              "hmm_search": hmm_grid, "majority_search": majority_grid,
@@ -357,6 +361,8 @@ def score_caregroup_folds(features, trained_folds, out, params, seed, quick=Fals
                     "reliability_saturation": float(np.mean(weights == 1)) if len(weights) else None,
                     "confidence_median": float(np.median(np.abs(2 * cal[fresh] - 1))) if fresh.any() else None,
                 }
+            if scenario == "original":
+                sources["rssi_only"] = fitted.rf_rssi_only.predict_proba(raw[holdout])[:, 1]
             for method, policy in method_policies.items():
                 if kind and method not in {"strongest", "logistic", "rf_raw", "rf_majority",
                                            "rf_fixed", "rf_adaptive", "rf_persistence", "rf_cusum"}:
@@ -364,7 +370,7 @@ def score_caregroup_folds(features, trained_folds, out, params, seed, quick=Fals
                 source = ("strongest" if method.startswith("strongest") else
                           {"logistic": "logistic", "hmm_continuous": "hmm", "hmm_interval_rate": "hmm",
                            "rf_window3": "window",
-                           "rf_raw": "raw",
+                           "rf_raw": "raw", "rf_rssi_only": "rssi_only",
                            "fixed_uncalibrated": "raw"}.get(method, "cal"))
                 q = sources[source]
                 p, estimate, confirm, alerts, recover, age = Fold(
