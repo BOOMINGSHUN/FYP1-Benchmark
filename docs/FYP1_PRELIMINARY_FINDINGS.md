@@ -1,5 +1,39 @@
 # FYP1 preliminary findings
 
+## VS Code revision at full mode
+
+This revision reevaluated six held-out Caregroup participants with 25,924 snapshots, 21,450 labelled snapshots and 61 independently annotated room-change intervals. It reproduced the earlier fixed and full adaptive results before comparing the new candidates. The full mode used the predeclared 5 s late extension. The last column shows the median lower and upper delay bounds in seconds over each method’s matched intervals.
+
+| Method | Zone error | Matched | Missed | Observable false switches | Median bounds (s) |
+|---|---:|---:|---:|---:|---:|
+| Uncalibrated RF | 7.14% | 40/61 | 21 | 517 | -4.05 to +13.14 |
+| Calibrated RF | 6.23% | 40/61 | 21 | 505 | -3.56 to +13.65 |
+| Calibrated RF + fixed confirmation | 6.05% | 34/61 | 27 | 159 | -2.54 to +14.17 |
+| Calibrated RF + majority | 6.10% | 34/61 | 27 | 214 | -2.54 to +14.16 |
+| Tuned Gaussian HMM | 21.26% | 30/61 | 31 | 496 | -1.02 to +14.19 |
+| Interval-rate Gaussian HMM | 18.76% | 22/61 | 39 | 218 | +1.01 to +18.22 |
+| RF + fixed filter | 5.86% | 33/61 | 28 | 138 | -3.04 to +14.14 |
+| RF + full adaptive weighting | 5.74% | 31/61 | 30 | 96 | -3.04 to +14.17 |
+| RF + confidence only | 5.73% | 31/61 | 30 | 96 | -3.04 to +14.17 |
+| RF + adaptive persistence | 5.86% | 33/61 | 28 | 138 | -3.04 to +14.14 |
+| RF + sequential CUSUM | 5.79% | 33/61 | 28 | 106 | -3.04 to +14.14 |
+
+The sequential CUSUM and fixed filter matched the same 33 references, with nearly identical median delay bounds. CUSUM reduced observed false switches by 32, or 23.2%, and the paired participant bootstrap gave an exploratory 95% range of -14.03 to -2.02 false switches per known-stable hour for the CUSUM-minus-fixed difference. Six participants at one site give limited external evidence. CUSUM uses a decision score and was excluded from probability calibration metrics.
+
+The advantage depends on the operating point and input quality. At the inner-selected 15-false-per-hour budget, fixed and CUSUM each matched 28 intervals with 77 observable false switches on the held-out data. Under 30% synthetic read dropout, CUSUM matched 44 intervals with 1,147 false switches, while fixed matched 39 with 1,130. An increase in candidate alerts can raise interval matches by chance. Under five-snapshot bursts, CUSUM had 24 matches and 84 false switches versus the fixed filter’s 25 and 109. The full adaptive weighting had the lowest clean false count among these primary temporal candidates, with two fewer matches than fixed.
+
+Confidence-only matched the full weighting result. The read-quality multiplier was saturated on about 39–100% of fresh observations, depending on held-out participant. The recency multiplier was active on about 0.03–13% of same-segment fresh gaps no larger than the stale threshold. Adaptive persistence tied fixed on clean event counts. These observations suggest that the extra modifiers do little at the tested cadence and parameter values.
+
+The interval-rate HMM used independently bracketed training changes, including those separated by TRA. The inner-tuned HMM recovered 30 intervals and the interval-rate variant 22. Their different emission model and lower measured performance are part of the baseline comparison.
+
+The warehouse and static experiments use separate tasks. The strict recording-and-EPC holdout produced 92.72% offline passage accuracy and 0.936 directed F1. The gradient boosting model yielded 87.50% accuracy on held-out contiguous shelf rows. The Detego audit covered 155,282 reads. TransTM contributed no model observations because the input holds only Git LFS pointers.
+
+Both RF-Behavior motion-capture archives opened. The exact name key paired 1,920 C2 lab trials and the 30-pair sample had monotone timelines and Hips coordinates in millimetres. The raw RFID first-read minus motion-capture header difference ranged from 775.02 to 824.08 seconds. These are diagnostics of stored clock fields. A verified mapping and physical boundary were unavailable, so the wearable detector and exact physical crossing delay remain unscored. Objective 3 is deferred.
+
+The [VS Code validation record](FYP1_VSCODE_VALIDATION.md) describes the execution and evidence. The rest of this document records the prior implementation and exploratory pilot for comparison.
+
+## Prior benchmark record
+
 The six-person Caregroup run shows a measurable trade-off between false alerts and interval recall. The fixed RF filter recovered 33 of 61 directed intervals with 138 observable false switches. The adaptive RF filter recovered 31 with 96 false switches. The adaptive filter reduced observable false switches by 30.4% relative to fixed inference while missing two additional intervals at the prespecified 5 s matching extension. This supports further investigation of confidence weighting. Clear superiority at the primary operating point remains unestablished.
 
 ## Caregroup room inference and alerts

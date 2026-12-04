@@ -1,11 +1,15 @@
 """Documented RF-Behavior trial identity and independent reference utilities."""
-from collections import Counter
+from collections import Counter, defaultdict
+from contextlib import ExitStack
+from datetime import datetime
 import csv
 from dataclasses import dataclass
 import io
 from pathlib import Path
 import re
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
+
+from .data import open_collection, sha256
 
 import numpy as np
 
@@ -100,18 +104,19 @@ def audit_wearable(path, root):
     folders, classes, antennas, tags_seen = Counter(), Counter(), Counter(), Counter()
     counts = Counter()
     names, first_by_folder = [], {}
-    with ZipFile(path) as outer:
-        members = [n for n in outer.namelist() if n.endswith(".zip")]
+    with open_collection(path) as outer:
+        members = [n for n in outer.namelist() if NAME.fullmatch(Path(n).name)
+                   and trial_name(n)["modality"] == "rfid"]
         for name in members:
             fields = trial_name(name)
             names.append(name)
-            folder = name.split("/")[0]
+            folder = name.split("/")[0] if "/" in name else path.name
             folders[folder] += 1
             classes[f"{fields['node']}:{fields['activity']}"] += 1
             item = outer.getinfo(name)
             if item.file_size > 32 * 1024 * 1024:
                 raise ValueError(f"Unexpected wearable member size: {name}")
-            with ZipFile(io.BytesIO(outer.read(item))) as nested:
+            with ZipFile(io.BytesIO(outer.read(name))) as nested:
                 with io.TextIOWrapper(nested.open("rfid.csv"), encoding="utf-8-sig") as stream:
                     local_start, hardware, header = [stream.readline().strip() for _ in range(3)]
                     if [part.strip() for part in header.lstrip("/ ").split(",")] != COLS:
@@ -142,15 +147,8 @@ def audit_wearable(path, root):
                         }
                     antennas.update([",".join(sorted(local_antennas)) or "none"])
                     tags_seen.update([len(local_tags)])
-        embedded = [n for n in members if "_mocap_" in n]
-    mocap = [str(p.relative_to(root)) for p in Path(root).rglob("*.zip")
-             if "_mocap_" in p.name and NAME.fullmatch(p.name)]
-    for package in Path(root).rglob("*"):
-        if package.is_file() and re.fullmatch(r"(?:\d+-)?mocap.*\.zip", package.name, re.I):
-            with ZipFile(package) as z:
-                mocap.extend(f"{package.name}/{name}" for name in z.namelist()
-                             if NAME.fullmatch(Path(name).name) and "_mocap_" in name)
-    pairs = pair_trials(names, embedded + mocap)
+        motion = audit_mocap(root, outer, names)
+    pairs = motion["name_matched_C2_pairs"]
     candidate = [trial_name(name) for name in names if trial_name(name)["activity"].startswith("A")]
     return {"file": "nested RFID recordings; rfid.csv", "columns": COLS,
             "recordings": len(names), "folders": dict(folders),
@@ -158,10 +156,111 @@ def audit_wearable(path, root):
             "activity_participants": len({x["participant"] for x in candidate}),
             "recordings_by_node_activity": dict(classes), "antenna_sets": dict(antennas),
             "distinct_tag_counts_per_trial": dict(tags_seen), "sample_clocks": first_by_folder,
-            "mocap_trial_archives": len(embedded + mocap), "name_matched_C2_pairs": len(pairs),
+            **motion,
             "time": "Raw ISO-8601 RFID timestamps with offsets; logger header and trial name are not alignment anchors",
             "labels_provenance": "Filename activity codes only; no independent spatial reference verified",
             "grouping": "Documented environment, participant, activity, repeat and start key",
             "hardware": "Impinj R420, multiple worn tags, C4 nodes are distinct configurations",
             "exclusions": "Wearable benchmark requires paired motion capture, tag/marker association, valid clocks and fixed geometry",
             **counts}
+
+
+def mocap_summary(stream):
+    """Read Motive metadata and Hips position columns without choosing a zone."""
+    rows = csv.reader(io.TextIOWrapper(stream, encoding="utf-8-sig"))
+    metadata = next(rows)
+    settings = dict(zip(metadata[::2], metadata[1::2]))
+    _, _, names, _, channels, axes = [next(rows) for _ in range(6)]
+    xyz = [i for i in range(3, min(len(names), len(channels), len(axes)))
+           if names[i] == "Hips" and channels[i] == "Position"]
+    if [axes[i] for i in xyz] != ["X", "Y", "Z"] or axes[1] != "Time (Seconds)":
+        raise ValueError("Motive Hips position or relative time schema missing")
+    times, coordinates = [], []
+    for row in rows:
+        if len(row) < 2 or not row[1]:
+            continue
+        times.append(float(row[1]))
+        if len(row) > xyz[-1] and all(row[i] for i in xyz):
+            coordinates.append([float(row[i]) for i in xyz])
+    if not times or not coordinates:
+        raise ValueError("Empty marker or timeline")
+    return {"frames": len(times), "position_frames": len(coordinates),
+            "units": settings.get("Length Units"), "coordinate_space": settings.get("Coordinate Space"),
+            "capture_start": settings.get("Capture Start Time"), "duration_s": times[-1] - times[0],
+            "time_monotonic": bool(np.all(np.diff(times) > 0)),
+            "median_dt_s": float(np.median(np.diff(times))) if len(times) > 1 else None,
+            "hip_span": np.ptp(coordinates, axis=0).tolist()}
+
+
+def audit_mocap(root, rfid_archive, rfid_names):
+    """Inventory both source archives and assess a deterministic paired sample."""
+    input_records, sources, ambiguous = [], {}, set()
+    samples = []
+    with ExitStack() as stack:
+        def add(name, source, member, fingerprint):
+            key = Path(name).name
+            if key in sources:
+                if sources[key][-1] != fingerprint:
+                    ambiguous.add(key)
+                return
+            sources[key] = (source, member, fingerprint)
+
+        def inspect(collection, collection_name):
+            member_names = [n for n in collection.namelist()
+                            if NAME.fullmatch(Path(n).name) and trial_name(n)["modality"] == "mocap"]
+            for n in member_names:
+                info = collection.getinfo(n)
+                add(n, collection, n, (getattr(info, "CRC", None), info.file_size))
+            return len(member_names)
+
+        inspect(rfid_archive, "RF-Behavior")
+        for path in sorted(Path(root).rglob("*.zip")):
+            if re.fullmatch(r"(?:\d+-)?mocap.*\.zip", path.name, re.I):
+                row = {"input": path.relative_to(root).as_posix(), "size_bytes": path.stat().st_size,
+                       "sha256": sha256(path)}
+                try:
+                    collection = stack.enter_context(ZipFile(path))
+                    row.update(status="available", nested_recordings=inspect(collection, path.name))
+                except (BadZipFile, OSError) as exc:
+                    row.update(status="blocked", reason=f"{type(exc).__name__}: {exc}")
+                input_records.append(row)
+            elif NAME.fullmatch(path.name) and trial_name(path.name)["modality"] == "mocap":
+                try:
+                    with ZipFile(path) as entry:
+                        info = entry.getinfo("mocap.csv")
+                    add(path.name, path, None, (info.CRC, path.stat().st_size))
+                except (BadZipFile, KeyError):
+                    ambiguous.add(path.name)
+        for name in ambiguous:
+            sources.pop(name, None)
+        pairs = pair_trials(rfid_names, sources)
+        by_activity = defaultdict(list)
+        for key, rfid, mocap in pairs:
+            by_activity[key[2]].append((rfid, mocap))
+        for activity, values in sorted(by_activity.items()):
+            for idx in sorted({0, len(values) // 2, len(values) - 1}):
+                rfid, mocap = values[idx]
+                collection, member, _ = sources[mocap]
+                result = {"activity": activity}
+                try:
+                    with ZipFile(io.BytesIO(collection.read(member)) if member else collection) as inner:
+                        with inner.open("mocap.csv") as stream:
+                            result.update(mocap_summary(stream))
+                    with ZipFile(io.BytesIO(rfid_archive.read(rfid))) as inner:
+                        with io.TextIOWrapper(inner.open("rfid.csv"), encoding="utf-8-sig") as stream:
+                            next(stream); next(stream); next(stream)
+                            times = [datetime.fromisoformat(row[0]) for row in csv.reader(stream)
+                                     if len(row) == len(COLS)]
+                    if times:
+                        start = datetime.strptime(result["capture_start"], "%Y-%m-%d %I.%M.%S.%f %p")
+                        result["rfid_first_minus_mocap_header_s"] = (
+                            times[0].replace(tzinfo=None) - start).total_seconds()
+                        result["rfid_duration_s"] = (times[-1] - times[0]).total_seconds()
+                        result["rfid_time_monotonic"] = all(b >= a for a, b in zip(times, times[1:]))
+                except (OSError, BadZipFile, KeyError, ValueError, StopIteration, TypeError) as exc:
+                    result["error"] = f"{type(exc).__name__}: {exc}"
+                samples.append(result)
+    return {"mocap_inputs": input_records, "mocap_trial_archives": len(sources),
+            "ambiguous_mocap_trials": len(ambiguous), "name_matched_C2_pairs": len(pairs),
+            "pairs_by_activity": {key: len(values) for key, values in by_activity.items()},
+            "paired_clock_marker_sample": samples}

@@ -57,12 +57,13 @@ def pick_policy(inner, kind, params, quick, candidates=None):
         rates = params["filter_flip_rates_hz"]
         thresholds = params["filter_thresholds"]
         confirms = params["confirm_counts"]
-        candidates = [Policy(kind, rate, threshold, count, params["stale_s"], fast)
-                      for rate, threshold, count, fast in product(
-                          rates, thresholds, confirms, [False, True] if kind == "adaptive" else [False])]
+        candidates = [Policy(kind, rate, threshold, count, params["stale_s"])
+                      for rate, threshold, count in product(rates, thresholds, confirms)]
     if quick:
         candidates = candidates[:2]
     totals = sum(len(f.refs) for f in inner)
+    exposure_h = sum(d[1:][same].sum() for d, same in
+                     (time_exposure(fold.meta) for fold in inner)) / 3600
     scores = []
     for policy in candidates:
         matched, false, late = 0, 0, []
@@ -75,13 +76,38 @@ def pick_policy(inner, kind, params, quick, candidates=None):
         recall = matched / totals if totals else 0.0
         meets = recall >= params["recall_target"] and totals > 0
         key = (not meets, 0 if meets else -recall, false, np.mean(late) if late else np.inf, -recall)
-        scores.append((key, policy, matched, false, recall))
+        scores.append((key, policy, matched, false, recall, exposure_h))
     winner = min(scores, key=lambda x: x[0])[1]
     diagnostics = [{"policy": asdict(p), "train_validation_references": totals,
                     "train_validation_matched": m, "train_validation_false": f,
-                    "train_validation_recall": r, "chosen": p == winner}
-                   for _, p, m, f, r in scores]
+                    "train_validation_recall": r, "chosen": p == winner,
+                    "train_validation_false_per_hour": f / h if h else None,
+                    "train_validation_positive_late_s": float(key[3]) if np.isfinite(key[3]) else None}
+                   for key, p, m, f, r, h in scores]
     return winner, diagnostics
+
+
+def operating_points(diagnostics, params):
+    """Select additional comparable constraints from the same inner grid."""
+    def delay(row):
+        v = row["train_validation_positive_late_s"]
+        return v if v is not None else np.inf
+
+    chosen = {}
+    for target in params["operating_recall_targets"]:
+        def key(row):
+            recall = row["train_validation_recall"]
+            return (recall < target, -recall if recall < target else 0,
+                    row["train_validation_false"], delay(row), -recall)
+        chosen[f"r{round(target * 100)}"] = min(diagnostics, key=key)
+    for budget in params["operating_false_per_hour"]:
+        def key(row):
+            rate = row["train_validation_false_per_hour"]
+            rate = rate if rate is not None else np.inf
+            return (rate > budget, rate if rate > budget else 0,
+                    -row["train_validation_recall"], delay(row), rate)
+        chosen[f"f{budget:g}"] = min(diagnostics, key=key)
+    return chosen
 
 
 def perturb(raw, kind, magnitude, rng):
@@ -200,7 +226,7 @@ def fit_caregroup_folds(features, params, seed, quick=False, jobs=2):
         lda = LinearDiscriminantAnalysis(solver="lsqr", shrinkage="auto").fit(
             aggregate[fit], labels[fit])
         cv_raw = np.full(len(rows), np.nan)
-        inner, inner_raw, nested_rows = [], [], []
+        inner, inner_hmm, nested_rows = [], [], []
         for idx, val in enumerate(training_groups):
             validation = by_group[val]
             calibration = training_groups[(idx + 1) % len(training_groups)]
@@ -215,16 +241,25 @@ def fit_caregroup_folds(features, params, seed, quick=False, jobs=2):
             val_meta = meta.loc[validation].reset_index(drop=True)
             iprior, iscale = prior_scale(meta, quality, ~np.isin(rows, [group, val, calibration]))
             val_refs = refs.loc[refs.group == val]
+            hmm_train = ~(holdout | validation)
+            hmm_fit = hmm_train & eligibility
+            hmm_prior, hmm_scale = prior_scale(meta, quality, hmm_train)
+            inner_lda = LinearDiscriminantAnalysis(solver="lsqr", shrinkage="auto").fit(
+                aggregate[hmm_fit], labels[hmm_fit])
+            inner_hmm.append(Fold(val_meta, val_refs, inner_lda.predict_proba(aggregate[validation])[:, 1],
+                                  quality[validation], hmm_prior, hmm_scale))
             inner.append(Fold(val_meta, val_refs, calibrated, quality[validation], iprior, iscale))
-            inner_raw.append(Fold(val_meta, val_refs, isolated[validation], quality[validation], iprior, iscale))
             nested_rows.append({"validation": val, "sigmoid_group": calibration,
                                 "sigmoid_fallback": np.unique(labels[cal_mask]).size != 2,
                                 "model_train": [g for g in training_groups if g not in {val, calibration}]})
         calibrator = LogisticRegression().fit(logits(cv_raw[fit]), labels[fit])
-        fixed, fixed_grid = pick_policy(inner, "fixed", params, quick)
-        adaptive, adaptive_grid = pick_policy(inner, "adaptive", params, quick)
+        kinds = ("fixed", "adaptive", "persistence", "cusum", "confidence")
+        tuned = {kind: pick_policy(inner, kind, params, quick) for kind in kinds}
+        fixed, adaptive = tuned["fixed"][0], tuned["adaptive"][0]
+        flip_rate = estimated_rate(meta.loc[train], refs.loc[refs.group != group])
+        hmm, hmm_grid = pick_policy(inner_hmm, "hmm", params, quick)
         majority, majority_grid = pick_policy(
-            inner_raw, "majority", params, quick,
+            inner, "majority", params, quick,
             [Policy("majority", threshold=.51, confirms=n, stale=params["stale_s"]) for n in (3, 5, 9)])
         method_policies = {
             "strongest": Policy("plain", threshold=.51),
@@ -234,9 +269,14 @@ def fit_caregroup_folds(features, params, seed, quick=False, jobs=2):
             "rf_calibrated": Policy("plain", threshold=.500001),
             "rf_window3": Policy("plain", threshold=.500001),
             "rf_majority": majority,
-            "hmm_continuous": Policy("hmm", estimated_rate(meta.loc[train]), .55),
+            "hmm_continuous": hmm,
+            "hmm_interval_rate": replace(hmm, rate=flip_rate),
             "rf_fixed": fixed,
             "rf_adaptive": adaptive,
+            "rf_persistence": tuned["persistence"][0],
+            "rf_cusum": tuned["cusum"][0],
+            "rf_confidence_tuned": tuned["confidence"][0],
+            "rf_simple_confirmation": Policy("plain", threshold=.55, confirms=2),
             "fixed_uncalibrated": fixed,
             "confidence_only": replace(fixed, kind="confidence"),
             "reliability_only": replace(fixed, kind="reliability"),
@@ -245,13 +285,21 @@ def fit_caregroup_folds(features, params, seed, quick=False, jobs=2):
             "rf_adaptive_without_fast": replace(adaptive, fast=False),
             "rf_adaptive_with_fast": replace(adaptive, fast=True),
         }
+        points = {}
+        if not quick:
+            for kind in kinds:
+                for target, row in operating_points(tuned[kind][1], params).items():
+                    name = f"op_{kind}_{target}"
+                    points[name] = row
+                    method_policies[name] = Policy(**row["policy"])
         yield TrainedFold(
             group, training_groups, holdout, test_meta, test_refs, prior, scale,
             model, lr, rf_window, lda, calibrator, method_policies,
             {"fold": group, "prior_b": prior, "quality_scale": scale,
-             "inner_groups": nested_rows, "fixed_search": fixed_grid,
-             "adaptive_search": adaptive_grid, "majority_search": majority_grid,
-             "hmm_rate_hz": method_policies["hmm_continuous"].rate},
+             "inner_groups": nested_rows, **{f"{k}_search": value[1] for k, value in tuned.items()},
+             "hmm_search": hmm_grid, "majority_search": majority_grid,
+             "hmm_rate_hz": hmm.rate, "training_interval_rate_hz": flip_rate,
+             "operating_points": points},
         )
 
 
@@ -263,7 +311,7 @@ def score_caregroup_folds(features, trained_folds, out, params, seed, quick=Fals
     snapshot, window, aggregate, quality, strength = (
         features.snapshot, features.window, features.aggregate, features.quality, features.strength)
     metadata, predictions, events, fold_metrics, sensitivity = [], [], [], [], []
-    oof, split_rows, curve = [], [], []
+    oof, split_rows, curve, operating = [], [], [], []
     scenarios = [("original", None, 0)]
     if not quick:
         scenarios.extend((f"dropout_{p:g}", "dropout", p) for p in params["robustness_drop"])
@@ -277,7 +325,7 @@ def score_caregroup_folds(features, trained_folds, out, params, seed, quick=Fals
         calibrator, method_policies = fitted.calibrator, fitted.policies
         split_rows.append({"fold": group, "test": group, "train": "|".join(fitted.training_groups)})
         metadata.append(fitted.diagnostics)
-        for kind in ("fixed", "adaptive"):
+        for kind in ("fixed", "adaptive", "confidence", "persistence", "cusum", "hmm"):
             curve.extend({"fold": group, "method": kind, **row["policy"],
                           **{k: v for k, v in row.items() if k != "policy"}}
                          for row in fitted.diagnostics[f"{kind}_search"])
@@ -297,13 +345,26 @@ def score_caregroup_folds(features, trained_folds, out, params, seed, quick=Fals
                 "raw": rf, "cal": cal, "window": rf_window.predict_proba(test_win)[:, 1],
                 "hmm": lda.predict_proba(test_aux)[:, 1],
             }
+            if scenario == "original":
+                fresh = test_q > 0
+                weights = np.minimum(test_q[fresh] / max(scale, 1e-6), 1)
+                fresh_meta = test_meta.loc[fresh]
+                gaps = fresh_meta.groupby("segment").time.diff().dropna().to_numpy()
+                recency = gaps[(gaps >= 0) & (gaps <= params["stale_s"])]
+                metadata[-1]["weight_diagnostics"] = {
+                    "recency_weight_below_one": float(np.mean(recency > 1.1)) if len(recency) else None,
+                    "fresh_count": int(fresh.sum()),
+                    "reliability_saturation": float(np.mean(weights == 1)) if len(weights) else None,
+                    "confidence_median": float(np.median(np.abs(2 * cal[fresh] - 1))) if fresh.any() else None,
+                }
             for method, policy in method_policies.items():
                 if kind and method not in {"strongest", "logistic", "rf_raw", "rf_majority",
-                                           "rf_fixed", "rf_adaptive"}:
+                                           "rf_fixed", "rf_adaptive", "rf_persistence", "rf_cusum"}:
                     continue
                 source = ("strongest" if method.startswith("strongest") else
-                          {"logistic": "logistic", "hmm_continuous": "hmm", "rf_window3": "window",
-                           "rf_raw": "raw", "rf_majority": "raw",
+                          {"logistic": "logistic", "hmm_continuous": "hmm", "hmm_interval_rate": "hmm",
+                           "rf_window3": "window",
+                           "rf_raw": "raw",
                            "fixed_uncalibrated": "raw"}.get(method, "cal"))
                 q = sources[source]
                 p, estimate, confirm, alerts, recover, age = Fold(
@@ -312,8 +373,14 @@ def score_caregroup_folds(features, trained_folds, out, params, seed, quick=Fals
                 result = match_events(test_meta, alerts, test_refs, params["primary_late_s"])
                 base = {"dataset": "caregroup", "task": "room_intervals", "fold": group,
                         "method": method, "scenario": scenario}
-                prob = np.where(((test_q > 0) & (confirm >= 0) & np.isfinite(q))[:, None],
+                prob = np.where(((test_q > 0) & (confirm >= 0) & np.isfinite(q) & (policy.kind != "cusum"))[:, None],
                                 np.c_[1 - p, p], np.nan)
+                if method.startswith("op_"):
+                    operating.append({**base, **event_metrics(result, float(d[1:][same].sum())),
+                                      "constraint": method.rsplit("_", 1)[-1],
+                                      **{f"inner_{k}": v for k, v in fitted.diagnostics["operating_points"][method].items()
+                                         if k != "policy"}})
+                    continue
                 stats = zone_metrics(test_meta.zone, confirm, prob, [0, 1], d)
                 ev = event_metrics(result, float(d[1:][same].sum()))
                 fold_metrics.append({**base, **stats, **ev, "ambiguous_reacquisitions": int(recover.sum())})
@@ -324,7 +391,7 @@ def score_caregroup_folds(features, trained_folds, out, params, seed, quick=Fals
                     same_known_s=np.r_[0, d[1:] * same],
                     strongest_b_minus_a_db=test_aux[:, -1]))
                 events.append(result.assign(**base))
-                if scenario == "original":
+                if scenario == "original" and not method.startswith("op_"):
                     for tolerance in params["sensitivity_late_s"]:
                         if tolerance != params["primary_late_s"]:
                             alt = match_events(test_meta, alerts, test_refs, tolerance)
@@ -351,6 +418,8 @@ def score_caregroup_folds(features, trained_folds, out, params, seed, quick=Fals
     summary = pd.DataFrame(pooled)
     summary.to_csv(out / "metrics/caregroup_pooled.csv", index=False)
     folds.to_csv(out / "metrics/caregroup_folds.csv", index=False)
+    if operating:
+        pd.DataFrame(operating).to_csv(out / "metrics/caregroup_operating_points.csv", index=False)
     session_bootstrap(folds, seed).to_csv(out / "metrics/caregroup_cluster_ci.csv", index=False)
     pd.DataFrame(curve).to_csv(out / "metrics/caregroup_inner_operating_points.csv", index=False)
     pd.DataFrame(sensitivity).to_csv(out / "metrics/caregroup_tolerance.csv", index=False)

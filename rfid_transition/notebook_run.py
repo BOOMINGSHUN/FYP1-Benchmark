@@ -1,6 +1,6 @@
 """Run identity, checkpoint validation and file exchange for the notebooks."""
 from datetime import datetime, timezone
-from importlib.metadata import version
+from importlib.metadata import version, PackageNotFoundError
 from pathlib import Path
 from uuid import uuid4
 import hashlib
@@ -24,8 +24,18 @@ STAGES = (
     "07_results_and_research_conclusions",
 )
 DISTRIBUTIONS = ("numpy", "pandas", "scipy", "scikit-learn", "matplotlib", "joblib",
-                 "threadpoolctl", "jupyterlab", "ipykernel", "nbformat", "nbclient",
+                 "threadpoolctl", "ipython", "ipykernel", "nbformat", "nbclient",
                  "jupyter-client")
+
+
+def installed_versions():
+    result = {}
+    for name in DISTRIBUTIONS:
+        try:
+            result[name] = version(name)
+        except PackageNotFoundError:
+            result[name] = None
+    return result
 
 
 def timestamp():
@@ -65,12 +75,14 @@ def notebook_fingerprints(repo):
 
 
 class NotebookRun:
-    def __init__(self, repo, run_id=None, start=False):
+    def __init__(self, repo, run_id=None, start=False, settings=None):
         repo = Path(repo).resolve()
         self.repo = repo
         self.base = repo / "results/runs"
         self.latest = self.base / "latest_notebook_run.json"
-        chosen = run_id or os.environ.get("FYP_RUN_ID")
+        chosen = run_id
+        if settings is None and not chosen:
+            chosen = os.environ.get("FYP_RUN_ID")
         if not chosen:
             if start:
                 chosen = new_id()
@@ -83,7 +95,7 @@ class NotebookRun:
         self.info = self.out / "logs/run.json"
         self._checked = {}
         if start:
-            self._start()
+            self._start(settings)
         else:
             self.meta = load_json(self.info)
             if self.meta["run_id"] != self.id:
@@ -91,30 +103,38 @@ class NotebookRun:
             if (self.meta["source_sha256"] != source_fingerprint()
                     or self.meta["notebook_source_sha256"] != notebook_fingerprints(repo)):
                 raise ValueError("Source changed since the audit. Start a fresh run at notebook 00.")
+            current = installed_versions()
+            required = ("numpy", "pandas", "scipy", "scikit-learn", "matplotlib",
+                        "joblib", "threadpoolctl", "nbformat")
+            if (self.meta["python"] != platform.python_version()
+                    or any(current[k] != self.meta["packages"][k] for k in required)):
+                raise ValueError("Kernel or package versions differ from the audited run. Select the original kernel or start at 00.")
         self.config = self.meta["config"]
         self.seed = self.meta["seed"]
         self.jobs = self.meta["jobs"]
         self.quick = self.meta["mode"] == "quick"
         self.data_root = Path(self.meta["data_root"])
 
-    def _start(self):
-        selected_root = os.environ.get("FYP_DATA_ROOT")
+    def _start(self, settings):
+        settings = settings or {}
+        selected_root = settings.get("data_root", os.environ.get("FYP_DATA_ROOT"))
         if not selected_root:
-            raise ValueError("Set FYP_DATA_ROOT before launching Jupyter or running the notebooks")
+            raise ValueError("Set DATA_ROOT in notebook 00")
         root = Path(selected_root).expanduser().resolve()
         if not root.is_dir():
             raise FileNotFoundError(f"Dataset folder is unavailable: {root}")
-        mode = os.environ.get("FYP_MODE", "full").lower()
-        jobs = int(os.environ.get("FYP_JOBS", "2"))
+        mode = settings.get("mode", os.environ.get("FYP_MODE", "full")).lower()
+        jobs = int(settings.get("jobs", os.environ.get("FYP_JOBS", "2")))
         if mode not in {"quick", "full"} or jobs < 1:
-            raise ValueError("Use FYP_MODE=quick or full and a positive FYP_JOBS")
-        cfg = load_json(self.repo / "configs/benchmark.json")
+            raise ValueError('Use RUN_MODE = "quick" or "full" and positive N_JOBS')
+        cfg = settings.get("config") or load_json(self.repo / "configs/benchmark.json")
         self.meta = {"run_id": self.id, "started_at_utc": timestamp(), "mode": mode,
                      "seed": cfg["seed"], "jobs": jobs, "data_root": str(root), "config": cfg,
-                     "git_head": git_head(), "source_sha256": source_fingerprint(),
+                     "git_head": git_head() if (self.repo / ".git").exists() else None, "source_sha256": source_fingerprint(),
                      "notebook_source_sha256": notebook_fingerprints(self.repo),
                      "python": platform.python_version(), "platform": platform.platform(),
-                     "packages": {name: version(name) for name in DISTRIBUTIONS}}
+                     "packages": installed_versions(), "focus_objectives": settings.get("focus_objectives", [1, 2]),
+                     "kernel_executable": settings.get("kernel_executable")}
         # The automated runner may pre-create directories for its logs.
         if self.info.exists() or (self.out.exists() and not os.environ.get("FYP_RUN_ID")):
             raise FileExistsError(f"Run ID already exists: {self.id}")
@@ -129,7 +149,7 @@ class NotebookRun:
     def finish(self, stage, paths=(), *, status="completed", reason=None, depends=(), **details):
         artifacts = {Path(path).as_posix(): sha256(self.out / path) for path in paths}
         upstream = {str(dep): self.require(dep)[1] for dep in depends}
-        if status not in {"completed", "blocked", "partial"}:
+        if status not in {"completed", "blocked", "partial", "not_applicable"}:
             raise ValueError(f"Unexpected stage status {status}")
         record = {"run_id": self.id, "notebook": STAGES[stage], "status": status,
                   "reason": reason, "saved_at_utc": timestamp(), "files_sha256": artifacts,
@@ -166,12 +186,15 @@ class NotebookRun:
 
     def input(self, dataset):
         audited = self.manifest()[dataset]
-        if audited["status"] == "blocked":
+        if audited["status"] in {"blocked", "not_applicable"}:
             return None
         path = locate(self.data_root, SOURCES[dataset][0])
         if (path.relative_to(self.data_root).as_posix() != audited["input"]
                 or sha256(path) != audited["sha256"]):
             raise ValueError(f"Input changed since notebook 00: {dataset}. Start a fresh run.")
+        for entry in audited.get("mocap_inputs", []):
+            if sha256(self.data_root / entry["input"]) != entry["sha256"]:
+                raise ValueError("Motion-capture input changed since notebook 00. Start a fresh run.")
         return path
 
     def files(self, *patterns):

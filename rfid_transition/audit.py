@@ -1,19 +1,19 @@
 """Reproducible inventory and descriptive analyses for all supplied datasets."""
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import BadZipFile
 import json
 
 import numpy as np
 import pandas as pd
 
 from .data import (SOURCES, PASSAGE, is_lfs_pointer, load_caregroup, load_gate, locate, member,
-                   require, sha256, static_features)
+                   require, sha256, static_features, open_collection)
 from .evaluate import reference_intervals
 from .wearable import audit_wearable
 
 
 def detego(path, output):
-    with ZipFile(path) as z:
+    with open_collection(path) as z:
         name = member(z, "dataset.csv")
         d = pd.read_csv(z.open(name))
         shapes = {key: list(np.load(z.open(member(z, key)), allow_pickle=False).shape)
@@ -48,10 +48,17 @@ def inventory(root, output, config):
     for name, (filename, url, terms) in SOURCES.items():
         record = {"dataset": name, "source_url": url, "requested_input": filename,
                   "terms": terms, "version": "v1" if name == "autoparts" else "upload hash; commit not recorded"}
+        if name in config.get("disabled_datasets", []):
+            record.update(status="not_applicable", transition_task="not_applicable",
+                          reason="Disabled in notebook 00")
+            all_records.append(record)
+            continue
         try:
             path = locate(root, filename)
-            record.update(input=path.relative_to(root).as_posix(), size_bytes=path.stat().st_size,
-                          sha256=sha256(path), format=path.suffix.removeprefix("."),
+            record.update(input=path.relative_to(root).as_posix(),
+                          size_bytes=(sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+                                      if path.is_dir() else path.stat().st_size),
+                          sha256=sha256(path), format="directory" if path.is_dir() else path.suffix.removeprefix("."),
                           status="available", transition_task="not_applicable")
             if name == "caregroup":
                 params = config[name]
@@ -90,7 +97,7 @@ def inventory(root, output, config):
             elif name == "rf_behavior":
                 record.update(audit_wearable(path, root), status="partial", transition_task="blocked")
             elif name == "transtm":
-                with ZipFile(path) as archive:
+                with open_collection(path) as archive:
                     csvs = [n for n in archive.namelist() if n.lower().endswith(".csv")]
                     pointers = []
                     for entry in csvs:
@@ -100,7 +107,7 @@ def inventory(root, output, config):
                 record.update(file="class folders/*.csv", csv_files=len(csvs), lfs_pointers=len(pointers),
                               status="blocked" if len(pointers) == len(csvs) else "partial",
                               exclusions="Activity labels only; pointer text cannot serve as sensor data")
-        except (OSError, ValueError, KeyError) as exc:
+        except (OSError, ValueError, KeyError, BadZipFile) as exc:
             record.update(status="blocked", transition_task="blocked", reason=str(exc))
         all_records.append(record)
     (output / "dataset_manifest.json").write_text(json.dumps(all_records, indent=2) + "\n", encoding="utf-8")

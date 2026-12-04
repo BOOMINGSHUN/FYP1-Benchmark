@@ -16,6 +16,17 @@ class Policy:
     fast: bool = False
 
 
+def adaptive_rate(rate, opposite_streak):
+    """Boost the next prior after two fresh readings against the current state."""
+    return rate * (4 if opposite_streak >= 2 else 1)
+
+
+def cusum_step(score, log_likelihood, state, decay, dt):
+    direction = 1 if state == 0 else -1
+    return min(12.0, max(0.0, math.exp(-decay * dt) * score
+                         + direction * log_likelihood - 0.15))
+
+
 def replay(times, segments, q, quality, prior, quality_scale, policy):
     """Return posterior, estimated zone, confirmation state and directed alerts.
 
@@ -32,6 +43,7 @@ def replay(times, segments, q, quality, prior, quality_scale, policy):
     prior = min(max(float(prior), 1e-5), 1 - 1e-5)
     odds_prior = math.log(prior / (1 - prior))
     bayes = policy.kind in {"fixed", "confidence", "reliability", "recency", "adaptive", "hmm"}
+    bayes = bayes or policy.kind == "persistence"
     history = deque(maxlen=policy.confirms)
     previous_segment = None
     for idx, (time, segment, observation, reliability) in enumerate(zip(times, segments, q, quality)):
@@ -41,6 +53,7 @@ def replay(times, segments, q, quality, prior, quality_scale, policy):
             state = candidate = -1
             consecutive, pending_recovery = 0, False
             history.clear()
+            opposite_streak, cumulative = 0, 0.0
         dt = float(time - last_time)
         if dt < 0:
             raise ValueError("Times must be ordered within segment")
@@ -50,12 +63,19 @@ def replay(times, segments, q, quality, prior, quality_scale, policy):
             pending_recovery = pending_recovery or state >= 0
             p, state, candidate, consecutive = prior, -1, -1, 0
             history.clear()
+            opposite_streak, cumulative = 0, 0.0
         if bayes:
             # Continuous-time symmetric two-state chain.
-            p = 0.5 + (p - 0.5) * math.exp(-2 * policy.rate * dt)
+            rate = (adaptive_rate(policy.rate, opposite_streak)
+                    if policy.kind == "persistence" and fresh else policy.rate)
+            p = 0.5 + (p - 0.5) * math.exp(-2 * rate * dt)
         if fresh:
             last_evidence = time
             observation = min(max(float(observation), 1e-5), 1 - 1e-5)
+            log_likelihood = math.log(observation / (1 - observation)) - odds_prior
+            if policy.kind == "persistence":
+                opposite = (state == 0 and observation >= .65) or (state == 1 and observation <= .35)
+                opposite_streak = opposite_streak + 1 if opposite else 0
             if bayes:
                 weight = 1.0
                 if policy.kind in {"confidence", "adaptive"}:
@@ -65,9 +85,13 @@ def replay(times, segments, q, quality, prior, quality_scale, policy):
                 if policy.kind in {"recency", "adaptive"} and gap <= policy.stale:
                     weight *= math.exp(-0.6 * max(0.0, gap - 1.1))
                 p = min(max(p, 1e-8), 1 - 1e-8)
-                update = math.log(p / (1 - p)) + weight * (
-                    math.log(observation / (1 - observation)) - odds_prior)
+                update = math.log(p / (1 - p)) + weight * log_likelihood
                 p = 1 / (1 + math.exp(-update))
+            elif policy.kind == "cusum" and state >= 0:
+                cumulative = cusum_step(cumulative, log_likelihood, state, policy.rate, dt)
+                # Centre the display score on a one-unit decision allowance.
+                signed = (2 * state - 1) * (1.0 - cumulative)
+                p = 1 / (1 + math.exp(-signed))
             elif policy.kind == "majority":
                 history.append(observation > 0.5)
                 p = sum(history) / len(history)
@@ -86,11 +110,14 @@ def replay(times, segments, q, quality, prior, quality_scale, policy):
                 if consecutive >= required:
                     if state >= 0 and zone != state:
                         alerts[idx] = zone
+                        opposite_streak, cumulative = 0, 0.0
                     recovery[idx] = pending_recovery
                     pending_recovery = False
                     state = zone
         else:
             candidate, consecutive = -1, 0
+            opposite_streak = 0
+            cumulative *= math.exp(-policy.rate * dt)
             if policy.kind == "majority":
                 history.clear()
 
@@ -103,13 +130,8 @@ def replay(times, segments, q, quality, prior, quality_scale, policy):
     return probabilities, estimated, confirmed, alerts, recovery, ages
 
 
-def estimated_rate(meta):
-    """Estimate a descriptive flip intensity from known-labelled exposure."""
-    t = meta.time.to_numpy()
-    z = meta.zone.to_numpy()
-    s = meta.segment.to_numpy()
-    eligible = (z[1:] >= 0) & (z[:-1] >= 0) & (s[1:] == s[:-1])
-    count = ((z[1:] != z[:-1]) & eligible).sum()
-    duration = (t[1:] - t[:-1])[eligible].sum()
-    # Includes a small prior count because TRA often brackets all changes.
-    return float((count + 1) / (duration + 60))
+def estimated_rate(meta, intervals):
+    """Training-only flips per second in independently bracketed segments."""
+    known = meta.loc[meta.zone >= 0].groupby("segment").time.agg(["min", "max"])
+    exposure = (known["max"] - known["min"]).sum()
+    return float((len(intervals) + 1) / (exposure + 60))
