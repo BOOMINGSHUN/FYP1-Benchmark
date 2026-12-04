@@ -1,5 +1,7 @@
 # FYP1 preliminary findings
 
+See the [refinement record](REFINEMENT_RECORD.md#full-run-results) for the newer causal warehouse and raw-feature ablation results. The results below describe the earlier VS Code revision.
+
 ## VS Code revision at full mode
 
 This revision reevaluated six held-out Caregroup participants with 25,924 snapshots, 21,450 labelled snapshots and 61 independently annotated room-change intervals. It reproduced the earlier fixed and full adaptive results before comparing the new candidates. The full mode used the predeclared 5 s late extension. The last column shows the median lower and upper delay bounds in seconds over each method’s matched intervals.

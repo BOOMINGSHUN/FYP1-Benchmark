@@ -26,3 +26,26 @@ The snapshot baseline applies threshold and confirmation to current evidence. Th
 ## Wearable eligibility
 
 The paired RFID and motion-capture files can establish correspondence by trial identity. A physical boundary requires a documented interpretation of the motion-capture frame, and physical detection delay requires independent clocks or verified synchronization anchors. Keep `RF-Behavior.zip` or the extracted `RF-Behavior/` folder with its modality subfolders and per-trial ZIP files, and the motion-capture archives or `mocap/` in the data root. When available, keep the release `meta/trials_Lab.csv`, `meta/classes.csv` and `meta/nodes.csv` alongside them. Independent synchronization and spatial references remain necessary to unblock this evaluation.
+
+## Full-run results
+
+The 90 warehouse recordings contain 30 genuine passages and 60 non-crossing scenarios. At four seconds, all 90 recordings had coverage under the stated rule.
+
+| Four-second warehouse method | Directed F1 | Directed recall | False crossings | Missed crossings |
+|---|---:|---:|---:|---:|
+| Snapshot threshold and confirmation | 0.857 | 90.0% | 6 | 3 |
+| Fixed Bayesian | 0.697 | 76.7% | 13 | 7 |
+| Confidence-adaptive | 0.286 | 16.7% | 0 | 25 |
+| Sequential CUSUM | 0.780 | 76.7% | 6 | 7 |
+
+All four methods had zero wrong-direction calls at four seconds. The snapshot method led this forecast comparison. CUSUM reduced false calls compared with fixed Bayesian inference at equal recall, then missed more genuine passages than the snapshot method. Turn-back recordings accounted for most of the false calls from the leading policies. The six-second result covers 85 recordings. The held-out scores are descriptive and did not select policies.
+
+Caregroup retained 25,924 snapshots, 21,450 labelled observations and 61 reference intervals. The preprocessing ablation reduced zone error from 8.52% with the zero-coded RSSI vector to 7.14% with the existing features. Observable false switches fell from 852 to 517, and interval matches fell from 47 to 40 at the respective ML-only operating points. The complete sequence CUSUM matched the same 33 references as the fixed filter and recorded 106 observable false switches versus 138. Both had median interval delay bounds of approximately −3.04 to +14.14 seconds. Full weighting and confidence-only both matched 31 references with 96 false switches. Historical and current counts refer to the same annotation protocol.
+
+The 1,030 warehouse recording–tag samples still give 92.72% offline accuracy in the recording-and-EPC holdout. The 40,000 Autoparts scans give 87.50% accuracy for gradient boosting on held-out shelf rows. The Detego audit contains 155,282 reads. The supplied TransTM archive contains 162 pointers and zero raw CSVs. The wearable audit identified 1,920 exact-name C2 pairs. The 30 sampled pairs still showed that a shared physical time mapping was unavailable from the recorded clock fields. Exact wearable delay and wearable classification both remain unscored.
+
+## Execution and reproducibility
+
+All eight notebooks ran in fresh Linux x64 CPython 3.14.7 kernels in full mode on the supplied datasets, using source revision `a21dadf`. A separate quick run from an extracted source ZIP also ran all eight notebooks. The final notebook passed all 27 tests. Additional checks validated notebook source and outputs, held-out recording groups, causal announcement times, the temporal replay, interval delay arithmetic and the exported PNGs.
+
+Every prior Caregroup event count reproduced the uploaded Windows results. The pooled offline warehouse and shelf metrics reproduced to within 5 × 10⁻⁹, with numerical differences confined to probability scores. A separate presentation replay of the uploaded Windows run verified all 54 tracked files and exported two figures outside that run directory. The original uploaded ZIP and its full Windows run were preserved. This revision was executed on Linux. Windows x64 compatibility is supported by the unchanged dependencies and the prior Windows 11 run with Python 3.14.7.
