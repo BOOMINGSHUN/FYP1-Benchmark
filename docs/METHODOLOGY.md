@@ -17,7 +17,7 @@ flowchart TB
 
 For Caregroup, 196 negative RSSI values and separate observed-read indicators form the per-tag fingerprint. A finite sentinel, −100, occupies missing-strength positions and is distinguished by the corresponding mask. Room summaries include strongest signal, mean signal among detected tags, detected fraction and between-room strongest RSSI difference. The causal window control augments the same snapshot features with a trailing three-snapshot mean of the room summaries. Windows reset at session/data gaps. Reliabilities use the current read fraction and training-only scaling.
 
-Observation models include regularised, standardised logistic regression and a 100-tree Random Forest with a minimum leaf size of 8 (Breiman, 2001). The raw single-snapshot RF probability is the common input for the causal majority baseline and a sigmoid calibrated in held-out training groups. Within outer training, the calibration fit for an inner evaluation excludes both the outer test person and inner validation person. An additional calibration participant contributes only its labels and probabilities to that sigmoid. Inner RF fits use 48 trees to control run time. The final outer sigmoid is fit to grouped out-of-fold predictions within all five training participants.
+Observation models include regularised, standardised logistic regression and a 100-tree Random Forest with a minimum leaf size of 8 (Breiman, 2001). The single-snapshot RF probability is sigmoid calibrated within training groups. The calibrated probability is the common input for majority vote, fixed confirmation and the RF temporal candidates. Within outer training, the calibration fit for an inner evaluation excludes both the outer test person and inner validation person. An additional calibration participant contributes only its labels and probabilities to that sigmoid. Inner RF fits use 48 trees to control run time. The final outer sigmoid is fit to grouped out-of-fold predictions within all five training participants.
 
 Let p be the previous probability of room B and Δt the elapsed seconds. The forward prediction is
 
@@ -49,11 +49,13 @@ for each ordered snapshot in a recording segment
 | Logistic, RF raw, RF calibrated, causal RF window | Independent observation controls |
 | Causal RF majority | Trained observation model and a simple causal smoothing control |
 | Continuous Gaussian-emission HMM | Room-summary Gaussian likelihood from shrinkage LDA, training-derived flip intensity, forward inference |
-| RF fixed vs. adaptive | Shared observation model, separately selected causal forward policy |
+| RF fixed, full adaptive and tuned confidence | Shared calibrated observation model, separately selected causal forward policies |
+| Adaptive persistence | Increase the next prior's flip rate after sustained contrary observations |
+| Sequential CUSUM | Accumulate decayed evidence against the confirmed state, using a fresh-read threshold |
 | Confidence, reliability, recency and joint weighting | Same tuned fixed policy with one or more likelihood weights changed |
 | Calibrated vs. raw fixed-filter inputs, fast on/off | Calibration and confirmation controls |
 
-SMURF and WSTD require inventory-cycle or tag-read-opportunity data for faithful adaptation. The Caregroup snapshot export aggregates one-second observations and provides no per-antenna interrogation attempts or per-cycle read opportunities. The warehouse export has no validated read opportunities or online zone labels. These methods are marked inapplicable for faithful reproduction and kept in the review. Gaussian HMM transition estimation uses observed known-room adjacency plus a small regularising count. Its rate estimate can undercount genuine changes bracketed by TRA, which gives a conservative baseline. A production comparison would also tune a broader continuous-emission HMM family within training groups.
+SMURF and WSTD require inventory-cycle or tag-read-opportunity data for faithful adaptation. The Caregroup snapshot export aggregates one-second observations and provides no per-antenna interrogation attempts or per-cycle read opportunities. The warehouse export has no validated read opportunities or online zone labels. These methods are marked inapplicable for faithful reproduction and kept in the review. For the Gaussian HMM, the interval-derived rate is (training interval count + 1) divided by (training bracketed seconds + 60). It counts changes bracketed by TRA. A separate HMM baseline selects transition rate and confirmation on inner grouped validation.
 
 ### Independent wearable references
 

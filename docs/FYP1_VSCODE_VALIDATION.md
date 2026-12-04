@@ -17,3 +17,11 @@ Adaptive persistence raises the symmetric transition rate after two previous fre
 The primary validation objective meets a 55% recall target where feasible and then minimises known-stable false switches. Additional operating points use 45% and 65% recall targets and 15 and 30 observable false switches per known-stable hour. Their grids are chosen using only inner validation. Held-out recall and false-switch rates need not meet these constraints. Plot held-out points descriptively. Avoid choosing the method from held-out performance alone. The 5 s late interval tolerance and sensitivity checks continue to use the existing rule. Delays are bounds per matched reference interval.
 
 For SMURF and WSTD, the Caregroup snapshots do not expose inventory cycles. Those adaptive inventory-window baselines remain inapplicable. The separate [existing literature matrix](METHODOLOGY.md#literature-to-method-matrix) covers adaptive RFID cleaning, HMMs and wearable proximity. The temporal candidates combine established sequential mechanisms. Novelty remains unresolved.
+
+## Execution record
+
+Full run `20261204T011657Z-notebooks-2e4f168a` completed all eight notebooks in separate Linux CPython 3.14.7 kernels. Notebook 07 ran 25 tests, including real Caregroup input, causal-filter regressions, malformed ZIP isolation, extracted layout detection and stale-checkpoint rejection.
+
+The quick check opened the extracted repository from a path containing spaces without a `.git` directory or external notebook settings. Notebook 00 used an edited data path and quick mode, and 01–07 consumed persisted run settings after fresh kernel starts. A separate clean-kernel check installed missing scientific packages from Notebook 00, then completed after restarting. The optional Linux test runner emitted an ipykernel background-task shutdown warning after some kernels exited. The captured outputs, stage checkpoints and process results were available.
+
+The full result tables, actual executed notebooks, file hashes, per-fold artifacts, evidence plots and logs are in the accompanying evidence ZIP. See the [findings](FYP1_PRELIMINARY_FINDINGS.md) for the numerical comparison.
