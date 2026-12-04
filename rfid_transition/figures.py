@@ -3,7 +3,6 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
 
 from .data import PASSAGE
 
@@ -51,18 +50,6 @@ def caregroup_figures(summary, original, matches, refs, destination):
     methods = ["logistic", "rf_raw", "rf_calibrated", "rf_fixed", "rf_adaptive", "rf_majority",
                "hmm_continuous", "strongest", "strongest_fixed3"]
     clean = summary.loc[(summary.scenario == "original") & summary.method.isin(methods)]
-    fig, ax = plt.subplots(figsize=(8.7, 5))
-    for row in clean.itertuples():
-        ax.scatter(row.observable_false_per_hour, row.interval_recall, s=36)
-        offset = {"rf_raw": (6, -14), "logistic": (-6, 8)}.get(row.method, (6, 6))
-        alignment = "right" if offset[0] < 0 else "left"
-        ax.annotate(METHOD_LABELS[row.method], (row.observable_false_per_hour, row.interval_recall),
-                    xytext=offset, textcoords="offset points", fontsize=8, ha=alignment)
-    ax.set(xlabel="Observable false switches per hour of same-room exposure",
-           ylabel="Directed reference interval recall", title="Caregroup held-out operating points",
-           ylim=(0, 1.03), xlim=(0, clean.observable_false_per_hour.max() * 1.08 + 1))
-    ax.grid(alpha=.2)
-    save(fig, destination, "caregroup_tradeoff")
     confusion(clean.loc[clean.method.isin(["rf_raw", "rf_fixed", "rf_adaptive"])],
               "caregroup", ["Bedroom", "Kitchen"], destination)
 
@@ -93,22 +80,6 @@ def caregroup_figures(summary, original, matches, refs, destination):
     axes[1].set(xlabel="Observable false switches per hour")
     fig.suptitle("Caregroup weighting and confirmation ablations")
     save(fig, destination, "caregroup_ablation")
-
-    drops = summary.loc[summary.scenario.str.startswith("dropout_")]
-    if len(drops):
-        fig, axes = plt.subplots(1, 2, figsize=(10, 4.1))
-        base = summary.loc[summary.scenario == "original"].assign(level=0.0)
-        drops = drops.assign(level=drops.scenario.str.removeprefix("dropout_").astype(float))
-        for method in ("rf_raw", "rf_fixed", "rf_adaptive"):
-            d = pd.concat([base, drops]).query("method == @method").sort_values("level")
-            axes[0].plot(d.level * 100, d.interval_recall, "o-", label=METHOD_LABELS[method])
-            axes[1].plot(d.level * 100, d.observable_false_per_hour, "o-", label=METHOD_LABELS[method])
-        axes[0].set(ylabel="Interval recall", ylim=(0, 1))
-        axes[1].set(ylabel="Observable false switches per hour")
-        for ax in axes:
-            ax.set(xlabel="Synthetic read dropout (%)")
-            ax.legend()
-        save(fig, destination, "caregroup_dropout")
 
     d = matches.loc[(matches.scenario == "original") & (matches.status == "matched")
                     & matches.method.isin(["rf_raw", "rf_fixed", "rf_adaptive"])]
